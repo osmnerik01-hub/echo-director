@@ -1,0 +1,5 @@
+import fs from 'node:fs';import path from 'node:path';import {monitorEventLoopDelay} from 'node:perf_hooks';import {redact} from './store.js';
+export function runtimeDiagnostics(root:string,context:()=>unknown){const file=path.join(root,'.echo-director/runtime-events.jsonl');
+ const record=(event:string,detail:unknown={})=>{try{fs.mkdirSync(path.dirname(file),{recursive:true});if(fs.existsSync(file)&&fs.statSync(file).size>2*1024*1024){fs.copyFileSync(file,file+'.previous');fs.truncateSync(file,0);}fs.appendFileSync(file,JSON.stringify({at:new Date().toISOString(),pid:process.pid,event,detail:JSON.parse(redact(JSON.stringify(detail))),context:context()})+'\n');}catch{/* Diagnostics must never cause an application failure. */}};
+ const delay=monitorEventLoopDelay({resolution:100});delay.enable();const timer=setInterval(()=>{const memory=process.memoryUsage();record(delay.max>2e9?'event-loop-stall':'health',{eventLoopMaxMs:Math.round(delay.max/1e6),rssMB:Math.round(memory.rss/1048576),heapMB:Math.round(memory.heapUsed/1048576)});delay.reset();},30000);timer.unref();record('startup');return {record,stop:()=>{clearInterval(timer);delay.disable();}};
+}

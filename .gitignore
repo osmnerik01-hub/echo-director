@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.protocol/
+.protocol-v2/
+.echo-director/
+.self-heal/
+artifacts/
+*.log
+.env
+.env.*
+!.env.example

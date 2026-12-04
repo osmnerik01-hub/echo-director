@@ -1,0 +1,180 @@
+import {describe,it,expect} from 'vitest';import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';import {preparePublication,applyPublication} from '../electron/publication';import {ensureManagedRepository,userGit,commitSelected} from '../electron/repository-hub';import {buildPrivacyContext,type PrivacyContext} from '../electron/privacy-context';import {sanitizePublication,assertPublicContent} from '../electron/publication-privacy';
+const write=(root:string,file:string,text:string)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),text);};
+async function fixture(){const root=path.resolve('.echo-director','privacy-tests',randomUUID()),source=path.join(root,'private-source'),hub=path.join(root,'GitHub'),privateStage=path.join(root,'private-stage');fs.mkdirSync(source,{recursive:true});const repo=(await ensureManagedRepository(source,hub)).repositoryPath!;return {root,source,hub,repo,privateStage};}
+// The fixture values are built at runtime so this test file can itself be
+// published without the sanitizer rewriting its own assertions.
+const join=(parts:string[],separator='')=>parts.join(separator);
+const privateEmail=join(['private-person','internal.example'],'@');
+const privatePerson='Private Person';
+const machine='TEST-MACHINE-01';
+const machineUser=machine+'\\'+privatePerson;
+const projectId=join(['private-firebase','4821'],'-');
+const hostingSite=join(['secret-hosting','site-77'],'-');
+const googleKey=join(['AIza','SyPrivateValueForTesting1234567890']);
+const awsKey=join(['AKIA','ABCDEFGHIJKLMNOP']);
+const privatePath=path.join('D:','ChatGPT','private-source');
+const projectNumber=join(['314','159','265','358']);
+function contextFor(source:string):PrivacyContext{return {projectRoot:source,names:[machineUser,privatePerson],emails:[privateEmail],projectIds:[projectId],projectNumbers:[projectNumber],appIds:[],secrets:[],localPaths:[privatePath],machineNames:[machine],publicIdentifiers:['test-owner']};}
+describe('arındırılmış yayın sınırı',()=>{
+ it('kişisel dosyaları dışarıda bırakır, önizleme dışında depoya hiçbir şey yazmaz ve yalnızca seçileni aktarır',async()=>{
+  const f=await fixture();
+  write(f.source,'src/app.js',`export const owner="${privateEmail}";`);
+  write(f.source,'data/users.json','PRIVATE USER DATA');
+  write(f.source,'.env','TOKEN=PRIVATE_TOKEN');
+  write(f.source,'public/firebase-config.js','PRIVATE FIREBASE CONFIG');
+  write(f.source,'notes.txt','PRIVATE NOTES');
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  expect(preview.files.map(file=>file.path)).toEqual(['src/app.js']);
+  expect(preview.files[0].preview).not.toContain(privateEmail);
+  expect(preview.files[0].preview).toContain('PRIVATE_EMAIL');
+  expect(fs.existsSync(path.join(f.repo,'src/app.js'))).toBe(false);
+  expect(preview.stage.startsWith(f.hub)).toBe(false);
+  await applyPublication(preview,['src/app.js']);
+  expect(fs.readFileSync(path.join(f.repo,'src/app.js'),'utf8')).toContain('PRIVATE_EMAIL');
+  expect(fs.readFileSync(path.join(f.source,'src/app.js'),'utf8')).toContain(privateEmail);
+  expect(fs.existsSync(path.join(f.source,'.git'))).toBe(false);
+  expect(fs.existsSync(path.join(f.repo,'data'))).toBe(false);
+ });
+ it('kaynak önizlemeden sonra değişirse yayın uygulanmaz',async()=>{
+  const f=await fixture();
+  write(f.source,'src/a.js','export const x=1;');
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  write(f.source,'src/a.js','export const x=2;');
+  await expect(applyPublication(preview,['src/a.js'])).rejects.toThrow('değişti');
+  expect(fs.existsSync(path.join(f.repo,'src/a.js'))).toBe(false);
+ });
+ it('depodaki bağımsız değişiklik ezilmez ve gizli içerik commit edilemez',async()=>{
+  const f=await fixture();
+  write(f.source,'src/a.js','export const x=1;');
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  write(f.repo,'src/a.js','other application change');
+  await expect(applyPublication(preview,['src/a.js'])).rejects.toThrow('korundu');
+  write(f.repo,'secret.txt',`owner=${privateEmail}`);
+  await userGit(f.repo,['config','user.name','Test']);
+  await userGit(f.repo,['config','user.email','test@example.invalid']);
+  await expect(commitSelected(f.repo,'message',['secret.txt'])).rejects.toThrow('Kişisel');
+ });
+ it('Firebase proje kimliğini, kişisel adı, e-postayı ve yerel yolu bağlamdan arındırır',async()=>{
+  const f=await fixture();
+  write(f.source,'.firebaserc',JSON.stringify({projects:{default:projectId}}));
+  write(f.source,'firebase.json',JSON.stringify({hosting:{headers:[{value:`default-src 'self'; connect-src https://${projectId}.firebaseapp.com https://${projectId}.web.app`}]}}));
+  write(f.source,'README.md',`# Proje\n\nYazan: ${privatePerson} <${privateEmail}>\nCanlı: https://${projectId}.web.app\nMakine: ${machineUser}\nYol: ${privatePath}\n`);
+  write(f.source,'src/app.js',`export const owner="${privatePerson}"; export const machine="${machineUser}"; export const path="${privatePath}";`);
+  write(f.source,'package.json',JSON.stringify({name:'fixture',author:`${privatePerson} <${privateEmail}>`},null,2));
+  write(f.source,'LICENSE',`MIT License\n\nCopyright (c) 2024 ${privatePerson}\n`);
+  write(f.source,'public/firebase-config.js',`export const firebaseConfig={projectId:"${projectId}",apiKey:"${googleKey}"};`);
+  const preview=await preparePublication(f.source,f.repo,f.privateStage,contextFor(f.source));
+  const paths=preview.files.map(file=>file.path);
+  expect(paths).toContain('firebase.json');
+  expect(paths).toContain('README.md');
+  expect(paths).toContain('src/app.js');
+  expect(paths).toContain('package.json');
+  expect(paths).toContain('LICENSE');
+  expect(paths).not.toContain('public/firebase-config.js');
+  expect(paths).not.toContain('.firebaserc');
+  const combined=preview.files.map(file=>file.preview).join('\n');
+  for(const leak of [projectId,privatePerson,privateEmail,machineUser,privatePath,googleKey])expect(combined).not.toContain(leak);
+  expect(combined).toContain('example-project.firebaseapp.com');
+  expect(combined).toContain('PUBLIC_AUTHOR');
+  expect(combined).toContain('PRIVATE_EMAIL');
+  expect(combined).toContain('PRIVATE_LOCAL_PATH');
+  expect(preview.findings?.some(finding=>finding.category==='project-id')).toBe(true);
+  expect(preview.findings?.some(finding=>finding.category==='person')).toBe(true);
+  expect(preview.findings?.some(finding=>finding.category==='email')).toBe(true);
+  expect(preview.findings?.some(finding=>finding.category==='local-path')).toBe(true);
+ });
+ it('commit denetimi bağlamdaki proje kimliğini ve kişisel adı engeller',async()=>{
+  const f=await fixture();
+  write(f.source,'package.json',JSON.stringify({name:'fixture',author:`${privatePerson} <${privateEmail}>`},null,2));
+  write(f.source,'.firebaserc',JSON.stringify({projects:{default:projectId}}));
+  const context=buildPrivacyContext({projectRoot:f.source,publicIdentifiers:['test-owner']});
+  write(f.repo,'firebase.json',`{"hosting":{"public":"public"}} https://${projectId}.web.app`);
+  await userGit(f.repo,['config','user.name','test-owner']);
+  await userGit(f.repo,['config','user.email','test-owner@users.noreply.github.com']);
+  await expect(commitSelected(f.repo,'yayın',['firebase.json'],'test-owner',context)).rejects.toThrow('Kişisel');
+  write(f.repo,'src/name.js',`export const yazar="${privatePerson}";`);
+  await expect(commitSelected(f.repo,'yayın',['src/name.js'],'test-owner',context)).rejects.toThrow('Kişisel');
+ });
+ it('bilinen bulut adreslerini ve anahtar biçimlerini bağlam olmadan da temizler',()=>{
+  const site=join(['another-private-app','77'],'-');
+  const clean=sanitizePublication('firebase.json',JSON.stringify({url:`https://${site}.web.app`,auth:`https://${site}.firebaseapp.com`,db:`https://${site}-default-rtdb.europe-west1.firebasedatabase.app`,key:googleKey,aws:awsKey}));
+  expect(clean.text).not.toContain(site);
+  expect(clean.text).toContain('example-project.web.app');
+  expect(clean.text).toContain('example-project.firebasedatabase.app');
+  expect(clean.text).toContain('YOUR_SECRET');
+  expect(clean.findings.map(finding=>finding.category)).toEqual(expect.arrayContaining(['cloud-host','secret']));
+ });
+ it('commit/push denetimi makine kimliğini ve yerel yolu da reddeder',()=>{
+  const context=contextFor(privatePath);
+  expect(()=>assertPublicContent('src/a.js',`const who="${machineUser}";const path="${path.join(privatePath,'src')}";`,context)).toThrow('Kişisel');
+  expect(assertPublicContent('src/a.js','const ok="PUBLIC_AUTHOR";',context)).toBeUndefined();
+ });
+ it('firebase.json içindeki hosting.site değerini de proje kimliği sayar',async()=>{
+  const f=await fixture();
+  write(f.source,'firebase.json',JSON.stringify({hosting:{site:hostingSite,public:'public'}},null,2));
+  write(f.source,'README.md',`Site adı: ${hostingSite} ve ayrıca ${hostingSite}.web.app\n`);
+  const context=buildPrivacyContext({projectRoot:f.source,privateRoot:f.privateStage});
+  expect(context.projectIds).toContain(hostingSite);
+  const preview=await preparePublication(f.source,f.repo,f.privateStage,context);
+  const combined=preview.files.map(file=>file.preview).join('\n');
+  expect(combined).not.toContain(hostingSite);
+  expect(combined).toContain('example-project');
+ });
+ it('üretilmiş test raporlarını yayına almaz',async()=>{
+  const f=await fixture();
+  write(f.source,'src/app.js','export const x=1;');
+  write(f.source,'artifacts/system-report/index.html','<html>playwright report</html>');
+  write(f.source,'artifacts/system-results/run.json','{"ok":true}');
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  expect(preview.files.map(file=>file.path)).toEqual(['src/app.js']);
+  expect(preview.excluded.map(item=>item.path)).toContain('artifacts/');
+  await applyPublication(preview,['src/app.js']);
+  expect(fs.existsSync(path.join(f.repo,'artifacts'))).toBe(false);
+ });
+ it('boş yayın deposunda kaynağın Git izleme listesini kullanır ve ignored klasörleri taramaz',async()=>{
+  const f=await fixture();
+  write(f.source,'.gitignore','ignored/\n');
+  write(f.source,'src/app.js','export const x=1;');
+  write(f.source,'notes.txt','PRIVATE NOTES');
+  write(f.source,'ignored/generated.js','export const y=2;');
+  await userGit(f.source,['init']);
+  await userGit(f.source,['add','.gitignore','src/app.js','notes.txt']);
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  const paths=preview.files.map(file=>file.path);
+  expect(paths).toContain('src/app.js');
+  expect(paths).not.toContain('ignored/generated.js');
+  expect(paths).not.toContain('notes.txt');
+ });
+ it('yayın deposunda ilk commit olsa da kaynağın tüm izlenen dosyalarını önizler',async()=>{
+  const f=await fixture();
+  write(f.source,'tsconfig.json','{}');
+  write(f.source,'index.html','<html></html>');
+  write(f.source,'bootstrap.cjs','module.exports={};');
+  write(f.source,'electron/preload.cts','export {};');
+  write(f.source,'scripts/tool.mts','export {};');
+  write(f.source,'src/app.js','export const x=1;');
+  await userGit(f.source,['init']);
+  await userGit(f.source,['add','.']);
+  await userGit(f.repo,['config','user.name','Test']);
+  await userGit(f.repo,['config','user.email','test@example.invalid']);
+  write(f.repo,'README.md','# remote initial\n');
+  await userGit(f.repo,['add','README.md']);
+  await userGit(f.repo,['commit','-m','Initial commit']);
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  const paths=preview.files.map(file=>file.path);
+  expect(paths).toContain('src/app.js');
+  expect(paths).toContain('tsconfig.json');
+  expect(paths).toContain('index.html');
+  expect(paths).toContain('bootstrap.cjs');
+  expect(paths).toContain('electron/preload.cts');
+  expect(paths).toContain('scripts/tool.mts');
+ });
+ it('depoda commit edilmemiş değişiklik varken aynı içerik bile ezilmez',async()=>{
+  const f=await fixture();
+  write(f.source,'src/app.js','export const x=1;');
+  write(f.repo,'src/app.js','previous uncommitted publication');
+  const preview=await preparePublication(f.source,f.repo,f.privateStage);
+  await expect(applyPublication(preview,['src/app.js'])).rejects.toThrow('commit edilmemiş değişiklik');
+  expect(fs.readFileSync(path.join(f.repo,'src/app.js'),'utf8')).toBe('previous uncommitted publication');
+ });
+});

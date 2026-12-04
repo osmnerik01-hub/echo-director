@@ -1,0 +1,4 @@
+import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';import {ensureManagedRepository,userGit,managedLocation} from '../dist-electron/electron/repository-hub.js';
+const root=path.resolve('.echo-director/hub-probe',randomUUID()),project=path.join(root,'Türkçe & proje'),hub=path.join(root,'GitHub');fs.mkdirSync(project,{recursive:true});
+console.log('init');await userGit(project,['init','--initial-branch=main']);await userGit(project,['config','user.name','Test']);await userGit(project,['config','user.email','test@example.invalid']);fs.writeFileSync(path.join(project,'x.txt'),'x');await userGit(project,['add','.']);await userGit(project,['commit','-m','base']);console.log('before ensure');const info=await ensureManagedRepository(project,hub);console.log(JSON.stringify(info));
+

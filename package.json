@@ -1,0 +1,66 @@
+{
+  "name": "echo-director",
+  "version": "0.7.0",
+  "private": true,
+  "description": "AI project director with model selection and SourceTree coordination",
+  "main": "bootstrap.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "dev:electron": "node scripts/dev-electron.mjs",
+    "dev:package": "node scripts/auto-package.mjs",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.electron.json",
+    "start": "node scripts/start.mjs",
+    "test": "vitest run",
+    "test:unit": "vitest run --exclude \"tests/**/*.integration.test.ts\"",
+    "test:integration": "vitest run tests/release-gate.integration.test.ts",
+  "audit:privacy": "node scripts/audit-publication-privacy.mjs",
+    "clean": "node scripts/clean.mjs",
+    "compact-state": "node scripts/compact-state.mjs",
+    "migrate-installed": "node scripts/migrate-installed-state.mjs",
+    "smoke": "node scripts/smoke-v03.mjs",
+    "smoke:v05": "node scripts/smoke-dashboard.mjs && node scripts/smoke-chat-ideas.mjs && node scripts/smoke-runner.mjs && node scripts/smoke-chatgpt-plan.mjs",
+    "smoke:v06": "node scripts/smoke-dashboard.mjs && node scripts/smoke-chat-ideas.mjs && node scripts/smoke-runner.mjs && node scripts/smoke-chatgpt-plan.mjs",
+    "smoke:packaged:v05": "node scripts/smoke-packaged-v05.mjs",
+    "smoke:packaged:v06": "node scripts/smoke-packaged-v06.mjs",
+    "verify:e2e": "node scripts/e2e-verification.mjs",
+    "verify:release": "npm run build && node scripts/release-gate.mjs verify",
+    "release:commit": "node scripts/release-gate.mjs commit",
+    "release:push": "node scripts/release-gate.mjs push",
+    "release:status": "node scripts/release-gate.mjs status",
+    "package": "npm run build && node scripts/package.mjs",
+    "smoke:v02": "node scripts/smoke.mjs"
+  },
+  "build": {
+    "appId": "local.echo.director",
+    "productName": "ECHO DIRECTOR",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "dir"
+    }
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^45.2.1",
+    "playwright": "^1.56.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^5.0.5"
+  }
+}

@@ -1,0 +1,8 @@
+import fs from 'node:fs';import path from 'node:path';import {randomUUID} from 'node:crypto';
+import {replaceAtomically} from './store.js';
+export function readHealingJson<T>(file:string,fallback:T):T{try{return JSON.parse(fs.readFileSync(file,'utf8')) as T;}catch{return fallback;}}
+export function writeHealingJson(file:string,value:unknown,options:{transient?:boolean}={}){fs.mkdirSync(path.dirname(file),{recursive:true});const temporary=file+'.'+process.pid+'.'+randomUUID()+'.tmp';try{fs.writeFileSync(temporary,JSON.stringify(value,null,2));replaceAtomically(temporary,file);return true;}catch(error){if(options.transient&&['EPERM','EACCES','EBUSY'].includes((error as NodeJS.ErrnoException).code??''))return false;throw error;}finally{try{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}catch{/* A locked temporary file can be inspected later; never remove the last valid destination. */}}}
+export function processAlive(pid?:number){if(!pid)return false;try{process.kill(pid,0);return true;}catch{return false;}}
+export interface HealingConfig {enabled:boolean;aiEnabled:boolean;nonce:string;root:string;node:string;cli:string;executable:string;args:string[];model:string;effort:string;repairModel?:string;gatewayEnabled?:boolean;gatewayReady?:boolean}
+export interface HealingHeartbeat {nonce:string;pid:number;at:number;intentionalStop:boolean;busy:boolean;rendererReady:boolean;automaticRunning:boolean;version:string}
+export interface SupervisorStatus {phase:'watching'|'repairing'|'validating'|'activating'|'waiting-credits'|'attention';summary:string;at:string;pid?:number;version?:string;repairs?:number;requestId?:string}
