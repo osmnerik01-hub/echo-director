@@ -27,7 +27,7 @@ export async function githubCredentialToken():Promise<string|null>{
  });
 }
 export function managedLocation(project:string,hubRoot:string){const slug=path.basename(project).replace(/[^\p{L}\p{N}._-]/gu,'-').slice(0,80)||'project';return path.join(hubRoot,slug);}
-export async function inspectUserRepository(project:string,hubRoot='D:\\GitHub'):Promise<GitInfo>{
+export async function inspectUserRepository(project:string,hubRoot='PRIVATE_LOCAL_PATH'):Promise<GitInfo>{
  if(!project||!fs.existsSync(project))return emptyGit('Önce bir proje seçin.');
  try{const root=(await userGit(project,['rev-parse','--show-toplevel'])).stdout.trim(),gitDir=(await userGit(project,['rev-parse','--absolute-git-dir'])).stdout.trim(),prefix=(await userGit(project,['rev-parse','--show-prefix'])).stdout.trim();
  let commonDir=gitDir;try{commonDir=(await userGit(project,['rev-parse','--path-format=absolute','--git-common-dir'])).stdout.trim();}catch{}
@@ -40,8 +40,8 @@ export async function inspectUserRepository(project:string,hubRoot='D:\\GitHub')
  return {repository:true,root,gitDir,commonDir,managedPath:managedLocation(project,hubRoot),exactRoot,head,branch,remote,upstream,ahead,behind,tracked,staged:files.filter(f=>f.status[0]!==' '&&f.status[0]!=='?').length,modified:files.filter(f=>f.status[1]!==' '&&f.status[1]!=='?').length,untracked:files.filter(f=>f.status==='??').length,conflicted:files.filter(f=>/U|AA|DD/.test(f.status)).length,files:files.slice(0,500),message:!exactRoot?'Üst klasörün deposu bulundu; proje için bağımsız Git bağlantısı kurulacak.':!head?'Git hazır. Yeni dosyalar ilk commit ile izlenmeye başlayacak.':files.length?'Değişiklikler SourceTree ile ortak çalışma klasöründe.':'Çalışma klasörü temiz.'};
  }catch(error){return {...emptyGit('Git deposu henüz bağlanmadı.'),managedPath:managedLocation(project,hubRoot),error:String(error)};}
 }
-export async function ensureManagedRepository(source:string,hubRoot='D:\\GitHub',chosen?:string){
- const real=fs.realpathSync(source),hub=path.resolve(hubRoot),repository=chosen?path.resolve(chosen):managedLocation(real,hub);if(repository.toLowerCase()===hub.toLowerCase()||!inside(hub,repository))throw Error('Yayın deposu D:\\GitHub altında bir proje klasörü olmalı.');
+export async function ensureManagedRepository(source:string,hubRoot='PRIVATE_LOCAL_PATH',chosen?:string){
+ const real=fs.realpathSync(source),hub=path.resolve(hubRoot),repository=chosen?path.resolve(chosen):managedLocation(real,hub);if(repository.toLowerCase()===hub.toLowerCase()||!inside(hub,repository))throw Error('Yayın deposu PRIVATE_LOCAL_PATH altında bir proje klasörü olmalı.');
  fs.mkdirSync(repository,{recursive:true});if(!inside(fs.realpathSync(hub),fs.realpathSync(repository)))throw Error('Yayın deposu merkez klasörü dışında.');
  let info=await inspectUserRepository(repository,hub);if(!info.exactRoot){if(fs.existsSync(path.join(repository,'.git')))throw Error('Mevcut Git girdisi korunuyor.');await userGit(repository,['-c','init.templateDir=','init','--initial-branch=main']);info=await inspectUserRepository(repository,hub);}
  // Source is private and deliberately remains outside this repository: no .git file, worktree or automatic copy.
@@ -63,6 +63,6 @@ export async function commitWorktreeFiles(project:string,message:string,files:st
 }
 export async function pushCurrentBranch(project:string,privacy?:PrivacyContext){const info=await inspectUserRepository(project);if(!info.exactRoot||!info.head||!info.branch||!info.remote)throw Error('Önce bir commit ve origin uzak depo adresi gerekir.');const context=privacy??buildPrivacyContext({projectRoot:project});const commits=(await userGit(project,['rev-list','--max-count=101','HEAD','--not','--remotes=origin'])).stdout.trim().split(/\s+/).filter(Boolean);if(commits.length>100)throw Error('100’den fazla gönderilmemiş commit var; geçmiş ayrı gizlilik incelemesi gerektiriyor.');for(const commit of commits){const email=(await userGit(project,['show','-s','--format=%ae',commit])).stdout.trim();if(sanitizePublication('author.txt',email,context).text!==email)throw Error('Gönderilecek geçmişte kişisel yazar e-postası var. GitHub gizli e-posta kimliğiyle commit gerekir.');const message=(await userGit(project,['show','-s','--format=%B',commit])).stdout;if(sanitizePublication('message.txt',message,context).text!==message)throw Error('Gönderilecek commit mesajında kişisel bilgi belirtisi var.');const files=(await userGit(project,['diff-tree','--no-commit-id','--name-only','-r','-z','--root',commit])).stdout.split('\0').filter(Boolean);for(const file of files){let content:string;try{content=(await userGit(project,['show',commit+':'+file])).stdout;}catch{continue;}assertPublicContent(file,content,context);}}await userGit(project,['push','--set-upstream','origin',info.branch]);}
 
-export async function linkExistingRepository(source:string,repository:string,hubRoot='D:\\GitHub'){
- const real=fs.realpathSync(repository),hub=fs.realpathSync(hubRoot);if(!inside(hub,real))throw Error('Mevcut yayın deposu D:\\GitHub altında olmalı.');const info=await inspectUserRepository(real,hub);if(!info.exactRoot)throw Error('Seçilen klasör bir Git deposu değil.');return {...info,sourcePath:fs.realpathSync(source),repositoryPath:real,managedPath:real};
+export async function linkExistingRepository(source:string,repository:string,hubRoot='PRIVATE_LOCAL_PATH'){
+ const real=fs.realpathSync(repository),hub=fs.realpathSync(hubRoot);if(!inside(hub,real))throw Error('Mevcut yayın deposu PRIVATE_LOCAL_PATH altında olmalı.');const info=await inspectUserRepository(real,hub);if(!info.exactRoot)throw Error('Seçilen klasör bir Git deposu değil.');return {...info,sourcePath:fs.realpathSync(source),repositoryPath:real,managedPath:real};
 }

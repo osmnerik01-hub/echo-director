@@ -177,4 +177,35 @@ describe('arındırılmış yayın sınırı',()=>{
   await expect(applyPublication(preview,['src/app.js'])).rejects.toThrow('commit edilmemiş değişiklik');
   expect(fs.readFileSync(path.join(f.repo,'src/app.js'),'utf8')).toBe('previous uncommitted publication');
  });
+ it('aynı kaynak için arındırmayı tekrar çalıştırır ve güncel dosyaları bildirir',async()=>{
+  const f=await fixture();
+  write(f.source,'src/a.js','export const x=1;');
+  const first=await preparePublication(f.source,f.repo,f.privateStage);
+  expect(first.files.map(file=>file.path)).toEqual(['src/a.js']);
+  expect(first.unchanged).toBe(0);
+  await applyPublication(first,['src/a.js']);
+  const second=await preparePublication(f.source,f.repo,f.privateStage);
+  expect(second.files).toEqual([]);
+  expect(second.unchanged).toBeGreaterThan(0);
+  write(f.source,'src/a.js','export const x=2;');
+  const third=await preparePublication(f.source,f.repo,f.privateStage);
+  expect(third.files.map(file=>file.path)).toEqual(['src/a.js']);
+  await applyPublication(third,['src/a.js']);
+  expect(fs.readFileSync(path.join(f.repo,'src/a.js'),'utf8')).toContain('x=2');
+  const fourth=await preparePublication(f.source,f.repo,f.privateStage);
+  expect(fourth.files).toEqual([]);
+  expect(fourth.unchanged).toBeGreaterThan(0);
+ });
+ it('kendi aktardığı commit edilmemiş arındırılmış içeriği günceller, kullanıcı düzenlemesini korur',async()=>{
+  const f=await fixture();
+  write(f.source,'src/a.js','export const x=1;');
+  await applyPublication(await preparePublication(f.source,f.repo,f.privateStage),['src/a.js']);
+  write(f.source,'src/a.js','export const x=2;');
+  await applyPublication(await preparePublication(f.source,f.repo,f.privateStage),['src/a.js']);
+  expect(fs.readFileSync(path.join(f.repo,'src/a.js'),'utf8')).toContain('x=2');
+  write(f.repo,'src/a.js','export const user="manual edit";');
+  write(f.source,'src/a.js','export const x=3;');
+  await expect(applyPublication(await preparePublication(f.source,f.repo,f.privateStage),['src/a.js'])).rejects.toThrow('commit edin');
+  expect(fs.readFileSync(path.join(f.repo,'src/a.js'),'utf8')).toContain('manual edit');
+ });
 });

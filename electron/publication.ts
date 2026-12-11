@@ -24,7 +24,7 @@ export async function preparePublication(source:string,repository:string,private
   const id=randomUUID(),stage=path.join(storage,id);pruneStages(storage);fs.mkdirSync(stage,{recursive:true});
   try{
     const tracked=new Set((await userGit(repo,['ls-files','-z'])).stdout.split('\0').filter(Boolean));
-    const files:PublicationPreview['files']=[],excluded:PublicationPreview['excluded']=[];let total=0;const findings=new Map<string,{category:string;occurrences:number;files:Set<string>}>();
+    const files:PublicationPreview['files']=[],excluded:PublicationPreview['excluded']=[];let total=0,unchanged=0;const findings=new Map<string,{category:string;occurrences:number;files:Set<string>}>();
     const exclude=(relative:string,reason:string)=>excluded.push({path:relative,reason});
     const consider=(relative:string)=>{
       const name=path.basename(relative),rootFile=!cleanRelative(relative).includes('/');
@@ -37,7 +37,7 @@ export async function preparePublication(source:string,repository:string,private
       if(stat.size>2*1024*1024){exclude(relative,'Büyük dosya; ayrı inceleme gerekir.');return;}
       total+=stat.size;if(total>maxBytes||files.length>=maxFiles)throw Error(`Yayın incelemesi sınırı aşıldı (${files.length} dosya). Üretilmiş/ignored dosyalar taranıyor olabilir; .gitignore ve yayın deposunun izleme listesini kontrol edin.`);
       const raw=fs.readFileSync(from);if(raw.includes(0)){exclude(relative,'İkili içerik.');return;}
-      const clean=sanitizePublication(relative,raw.toString('utf8'),context),destination=safePath(repo,relative),before=fs.existsSync(destination)?digest(fs.readFileSync(destination)):undefined,after=digest(clean.text);if(before===after)return;
+      const clean=sanitizePublication(relative,raw.toString('utf8'),context),destination=safePath(repo,relative),before=fs.existsSync(destination)?digest(fs.readFileSync(destination)):undefined,after=digest(clean.text);if(before===after){unchanged++;return;}
       for(const finding of clean.findings){const item=findings.get(finding.category)??{category:finding.category,occurrences:0,files:new Set<string>()};item.occurrences+=finding.occurrences;item.files.add(relative);findings.set(finding.category,item);}
       const output=safePath(stage,'files/'+relative);fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,clean.text);files.push({path:relative,sourceHash:digest(raw),before,after,redactions:clean.redactions,preview:clean.text});
     };
@@ -66,14 +66,35 @@ export async function preparePublication(source:string,repository:string,private
         const walk=(directory:string,prefix='')=>{for(const entry of fs.readdirSync(directory,{withFileTypes:true})){const relative=prefix+entry.name;if(entry.isSymbolicLink()){exclude(relative,'Bağlantı izlenmedi.');continue;}if(entry.isDirectory()){if(privateParts.test(entry.name)||generatedParts.test(entry.name)||walkSkip.test(entry.name)||entry.name.startsWith('.')&&entry.name!=='.github'){exclude(relative+'/','Özel/çalışma/üretilmiş klasör.');continue;}walk(path.join(directory,entry.name),relative+'/');continue;}if(!entry.isFile())continue;consider(relative);}};
         walk(real);
     }
-    const preview:PublicationPreview={id,source:real,repository:repo,stage,head:(await userGit(repo,['rev-parse','--verify','HEAD']).catch(()=>({stdout:''}))).stdout.trim(),files,excluded,findings:[...findings.values()].map(item=>({category:item.category,occurrences:item.occurrences,files:[...item.files].sort()})).sort((a,b)=>b.occurrences-a.occurrences||a.category.localeCompare(b.category)),approved:false,createdAt:new Date().toISOString()};fs.writeFileSync(path.join(stage,'manifest.json'),JSON.stringify(preview,null,2));return preview;
+    const preview:PublicationPreview={id,source:real,repository:repo,stage,head:(await userGit(repo,['rev-parse','--verify','HEAD']).catch(()=>({stdout:''}))).stdout.trim(),files,excluded,findings:[...findings.values()].map(item=>({category:item.category,occurrences:item.occurrences,files:[...item.files].sort()})).sort((a,b)=>b.occurrences-a.occurrences||a.category.localeCompare(b.category)),unchanged,approved:false,createdAt:new Date().toISOString()};fs.writeFileSync(path.join(stage,'manifest.json'),JSON.stringify(preview,null,2));return preview;
   }catch(error){fs.rmSync(stage,{recursive:true,force:true});throw error;}
 }
+const appliedLedger=(stage:string)=>path.join(path.dirname(path.resolve(stage)),'applied.json');
+type AppliedLedger=Record<string,Record<string,string>>;
+function readAppliedLedger(stage:string):AppliedLedger{
+  try{const data=JSON.parse(fs.readFileSync(appliedLedger(stage),'utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:{};}catch{return {};}
+}
+function writeAppliedLedger(stage:string,ledger:AppliedLedger){try{fs.mkdirSync(path.dirname(appliedLedger(stage)),{recursive:true});fs.writeFileSync(appliedLedger(stage),JSON.stringify(ledger,null,2));}catch{}}
 export async function applyPublication(preview:PublicationPreview,selected:string[]){
   if(!selected.length)throw Error('En az bir arındırılmış dosya seçin.');const files=selected.map(file=>{const match=preview.files.find(item=>item.path===file);if(!match)throw Error('İncelenmeyen dosya: '+file);return match;});
   const head=(await userGit(preview.repository,['rev-parse','--verify','HEAD']).catch(()=>({stdout:''}))).stdout.trim();if(head!==preview.head)throw Error('Yayın deposunun geçmişi değişti; önizlemeyi yeniden oluşturun.');
-  const dirty=(await userGit(preview.repository,['status','--porcelain=v1','-z','--untracked-files=all'])).stdout.split('\0').filter(Boolean).map(line=>line.slice(3));
-  for(const file of files){const from=safePath(preview.source,file.path),to=safePath(preview.repository,file.path),clean=safePath(preview.stage,'files/'+file.path);if(digest(fs.readFileSync(from))!==file.sourceHash||digest(fs.readFileSync(clean))!==file.after)throw Error('Kaynak veya arındırılmış kopya değişti: '+file.path);const actual=fs.existsSync(to)?digest(fs.readFileSync(to)):undefined;if(actual!==file.before)throw Error('Yayın deposundaki dosya önizlemeden sonra değişti; değişiklik korundu: '+file.path);if(dirty.includes(file.path))throw Error('Yayın deposunda commit edilmemiş değişiklik korundu; önce commit edin veya geri alın: '+file.path);}
-  for(const file of files){const to=safePath(preview.repository,file.path);if(fs.existsSync(to)){const backup=safePath(preview.stage,'before-repository/'+file.path);fs.mkdirSync(path.dirname(backup),{recursive:true});fs.copyFileSync(to,backup,fs.constants.COPYFILE_EXCL);}fs.mkdirSync(path.dirname(to),{recursive:true});fs.copyFileSync(safePath(preview.stage,'files/'+file.path),to);}
+  const dirty=new Set((await userGit(preview.repository,['status','--porcelain=v1','-z','--untracked-files=all'])).stdout.split('\0').filter(Boolean).map(line=>line.slice(3)));
+  // A previous apply may have left its sanitized output uncommitted in the
+  // repository. The ledger remembers exactly which content this tool wrote,
+  // so that content can be replaced while independently edited user work is
+  // still preserved and refused.
+  const ledger=readAppliedLedger(preview.stage),repoKey=path.resolve(preview.repository).toLowerCase(),applied=ledger[repoKey]&&typeof ledger[repoKey]==='object'?ledger[repoKey]:{};
+  const pending:{file:PublicationPreview['files'][number];to:string}[]=[];
+  for(const file of files){
+    const from=safePath(preview.source,file.path),to=safePath(preview.repository,file.path),clean=safePath(preview.stage,'files/'+file.path);
+    if(digest(fs.readFileSync(from))!==file.sourceHash||digest(fs.readFileSync(clean))!==file.after)throw Error('Kaynak veya arındırılmış kopya değişti: '+file.path);
+    const actual=fs.existsSync(to)?digest(fs.readFileSync(to)):undefined;
+    if(actual===file.after){applied[file.path]=file.after;continue;}
+    if(actual!==file.before)throw Error('Yayın deposundaki dosya önizlemeden sonra değişti; değişiklik korundu: '+file.path);
+    if(dirty.has(file.path)&&applied[file.path]!==actual)throw Error('Yayın deposunda commit edilmemiş değişiklik korundu; önce commit edin veya geri alın: '+file.path);
+    pending.push({file,to});
+  }
+  for(const {file,to} of pending){if(fs.existsSync(to)){const backup=safePath(preview.stage,'before-repository/'+file.path);fs.mkdirSync(path.dirname(backup),{recursive:true});fs.copyFileSync(to,backup,fs.constants.COPYFILE_EXCL);}fs.mkdirSync(path.dirname(to),{recursive:true});fs.copyFileSync(safePath(preview.stage,'files/'+file.path),to);applied[file.path]=file.after;}
+  ledger[repoKey]=applied;writeAppliedLedger(preview.stage,ledger);
   preview.approved=true;fs.writeFileSync(path.join(preview.stage,'manifest.json'),JSON.stringify(preview,null,2));
 }

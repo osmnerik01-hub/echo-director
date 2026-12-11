@@ -105,7 +105,7 @@ export interface Bridge {localGitBackup(action:LocalGitBackupAction):Promise<Loc
 export interface State { repositoryBindings?:Record<string,string> }
 
 export interface PublicationFinding { category:string;occurrences:number;files:string[] }
-export interface PublicationPreview { id:string;source:string;repository:string;stage:string;head:string;files:{path:string;sourceHash:string;before?:string;after:string;redactions:number;preview:string}[];excluded:{path:string;reason:string}[];findings?:PublicationFinding[];approved:boolean;createdAt:string }
+export interface PublicationPreview { id:string;source:string;repository:string;stage:string;head:string;files:{path:string;sourceHash:string;before?:string;after:string;redactions:number;preview:string}[];excluded:{path:string;reason:string}[];findings?:PublicationFinding[];unchanged?:number;approved:boolean;createdAt:string }
 export interface Snapshot { publication?:PublicationPreview|null }
 export interface Bridge { preparePublication():Promise<void>;applyPublication(files:string[]):Promise<void> }
 
